@@ -1001,15 +1001,24 @@ def compute_trend_template(ranking: Optional[Dict], quote: Any) -> Dict:
                                  f'MA150: ${ma_150:.2f}, MA200: ${ma_200:.2f}',
                                  'Minervini Ch.5'))
 
-    # 3. 200-day MA trending up (approximate: if MA150 > MA200, 200 is likely rising)
-    if ma_150 and ma_200:
-        ok = ma_150 > ma_200  # Proxy: if 150 > 200 for an extended period, 200 is trending up
+    # 3. 200-day MA trending up. process_stocks.py computes the real slope
+    # (rising each of the last 2 months and +2% overall). Fall back to the old
+    # MA150 > MA200 proxy only for rankings written before that field existed.
+    rising = ranking.get('ma_200_rising') if ranking else None
+    if rising is not None or (ma_150 and ma_200):
+        if rising is not None:
+            ok = bool(rising)
+            chg = ranking.get('ma_200_change_2m')
+            detail = f'200-day MA {"+" if (chg or 0) >= 0 else ""}{chg:.1f}% over 2 months' if chg is not None else 'Not enough history for a 2-month slope'
+        else:
+            ok = ma_150 > ma_200
+            detail = f'{"Likely trending up" if ok else "May not be trending up"} (MA150 {">" if ok else "<"} MA200)'
         if ok:
             passing += 1
         checks.append(make_check('tt_200_trending_up', '200-day MA Trending Up',
-                                 None, 'Rising for 1+ month', 'pass' if ok else 'fail',
-                                 f'{"Likely trending up" if ok else "May not be trending up"} (MA150 {">" if ok else "<"} MA200)',
-                                 'Minervini Ch.5'))
+                                 ranking.get('ma_200_change_2m') if ranking else None,
+                                 'Rising 2 months, +2%', 'pass' if ok else 'fail',
+                                 detail, 'Minervini Ch.5'))
 
     # 4. 50-day MA > 150-day AND 200-day MA
     if ma_50 and ma_150 and ma_200:

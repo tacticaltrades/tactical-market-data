@@ -401,7 +401,17 @@ def calculate_total_return(prices: List[Dict]) -> float:
     return (end_price - start_price) / start_price
 
 
-def calculate_moving_averages(stock_prices: List[Dict]) -> Optional[Dict]:
+# Stage 2 requires the 200-day MA to be in a real uptrend, not just a hair
+# above where it was: higher than 1 month ago, which was higher than 2 months
+# ago, and up at least this much over the 2 months (~12%/yr slope).
+MA200_MIN_RISE_2M_PCT = 2.0
+
+# SPACs trade near their ~$10 trust value, so their MAs line up and drift
+# without any real trend. Never Stage 2.
+NON_STAGE_2_INDUSTRIES = {'Shell Companies'}
+
+
+def calculate_moving_averages(stock_prices: List[Dict], industry: Optional[str] = None) -> Optional[Dict]:
     if len(stock_prices) < 220:
         return None
 
@@ -411,19 +421,36 @@ def calculate_moving_averages(stock_prices: List[Dict]) -> Optional[Dict]:
     ma_50 = np.mean(closes[-50:])
     ma_150 = np.mean(closes[-150:])
     ma_200 = np.mean(closes[-200:])
-    ma_200_1month_ago = np.mean(closes[-220:-20])
+    ma_200_1m_ago = np.mean(closes[-220:-20])
+
+    # The 200-day MA as of 2 months (40 bars) ago needs 240 bars. With less
+    # history the 2-month uptrend can't be shown, so it doesn't qualify.
+    if len(closes) >= 240:
+        ma_200_2m_ago = np.mean(closes[-240:-40])
+        ma_200_change_2m = (ma_200 / ma_200_2m_ago - 1) * 100 if ma_200_2m_ago else None
+        ma_200_rising = bool(
+            ma_200 > ma_200_1m_ago > ma_200_2m_ago
+            and ma_200_change_2m is not None
+            and ma_200_change_2m >= MA200_MIN_RISE_2M_PCT
+        )
+    else:
+        ma_200_change_2m = None
+        ma_200_rising = False
 
     is_stage_2 = bool(
         (ma_50 > ma_150)
         and (ma_150 > ma_200)
         and (current_price > ma_150)
-        and (ma_200 > ma_200_1month_ago)
+        and ma_200_rising
+        and industry not in NON_STAGE_2_INDUSTRIES
     )
 
     return {
         'ma_50': round(ma_50, 2),
         'ma_150': round(ma_150, 2),
         'ma_200': round(ma_200, 2),
+        'ma_200_change_2m': round(ma_200_change_2m, 2) if ma_200_change_2m is not None else None,
+        'ma_200_rising': ma_200_rising,
         'is_stage_2': is_stage_2,
     }
 
@@ -729,7 +756,7 @@ def main():
             else:
                 full_calculations += 1
 
-            ma_data = calculate_moving_averages(stock_prices)
+            ma_data = calculate_moving_averages(stock_prices, profiles.get(ticker, {}).get('industry'))
             adr_20 = calculate_adr(stock_prices, period=20)
             atr_14 = calculate_atr(stock_prices, period=14)
             breadth_data = calculate_breadth_metrics(stock_prices)
@@ -771,6 +798,8 @@ def main():
                 'ma_50': ma_data['ma_50'] if ma_data else None,
                 'ma_150': ma_data['ma_150'] if ma_data else None,
                 'ma_200': ma_data['ma_200'] if ma_data else None,
+                'ma_200_change_2m': ma_data['ma_200_change_2m'] if ma_data else None,
+                'ma_200_rising': ma_data['ma_200_rising'] if ma_data else False,
                 'is_stage_2': ma_data['is_stage_2'] if ma_data else False,
                 'adr_20': round(adr_20, 2) if adr_20 is not None else None,
                 'atr_14': round(atr_14, 2) if atr_14 is not None else None,
@@ -871,6 +900,8 @@ def main():
             'ma_50': stock.get('ma_50'),
             'ma_150': stock.get('ma_150'),
             'ma_200': stock.get('ma_200'),
+            'ma_200_change_2m': stock.get('ma_200_change_2m'),
+            'ma_200_rising': stock.get('ma_200_rising', False),
             'is_stage_2': stock.get('is_stage_2', False),
             'adr_20': stock.get('adr_20'),
             'atr_14': stock.get('atr_14'),
@@ -907,7 +938,7 @@ def main():
     rankings_output = {
         'last_updated': datetime.now().isoformat(),
         'formula_used': 'Flexible: Adapts to available data',
-        'stage_2_criteria': '50dma > 150dma > 200dma',
+        'stage_2_criteria': '50dma > 150dma > 200dma, price > 150dma, 200dma rising 2 months and +2%, not SPAC',
         'volatility_metrics': 'ADR (20-day), ATR (14-day)',
         'includes_market_data': True,
         'total_stocks': len(output_data),
@@ -1043,7 +1074,8 @@ def daily_update():
 
             stock_returns, avg_volume, days_available, is_partial = result
             rs_score = calculate_ibd_rs_score_flexible(stock_returns, days_available)
-            ma_data = calculate_moving_averages(stock_prices)
+            industry = (prev_profiles.get(ticker) or new_profiles.get(ticker) or {}).get('industry')
+            ma_data = calculate_moving_averages(stock_prices, industry)
             adr_20 = calculate_adr(stock_prices, period=20)
             atr_14 = calculate_atr(stock_prices, period=14)
             breadth_data = calculate_breadth_metrics(stock_prices)
@@ -1098,6 +1130,8 @@ def daily_update():
                 'ma_50': ma_data['ma_50'] if ma_data else None,
                 'ma_150': ma_data['ma_150'] if ma_data else None,
                 'ma_200': ma_data['ma_200'] if ma_data else None,
+                'ma_200_change_2m': ma_data['ma_200_change_2m'] if ma_data else None,
+                'ma_200_rising': ma_data['ma_200_rising'] if ma_data else False,
                 'is_stage_2': ma_data['is_stage_2'] if ma_data else False,
                 'adr_20': round(adr_20, 2) if adr_20 is not None else None,
                 'atr_14': round(atr_14, 2) if atr_14 is not None else None,
@@ -1163,6 +1197,8 @@ def daily_update():
             'ma_50': stock.get('ma_50'),
             'ma_150': stock.get('ma_150'),
             'ma_200': stock.get('ma_200'),
+            'ma_200_change_2m': stock.get('ma_200_change_2m'),
+            'ma_200_rising': stock.get('ma_200_rising', False),
             'is_stage_2': stock.get('is_stage_2', False),
             'adr_20': stock.get('adr_20'),
             'atr_14': stock.get('atr_14'),
@@ -1191,7 +1227,7 @@ def daily_update():
     rankings_output = {
         'last_updated': datetime.now().isoformat(),
         'formula_used': 'Flexible: Adapts to available data',
-        'stage_2_criteria': '50dma > 150dma > 200dma',
+        'stage_2_criteria': '50dma > 150dma > 200dma, price > 150dma, 200dma rising 2 months and +2%, not SPAC',
         'volatility_metrics': 'ADR (20-day), ATR (14-day)',
         'includes_market_data': True,
         'total_stocks': len(output_data),
