@@ -17,6 +17,7 @@ Formula adapts based on data availability:
 
 import os
 import json
+import bisect
 import requests
 import time
 import sys
@@ -589,6 +590,27 @@ def calculate_stock_returns_flexible(
     return stock_returns, avg_volume, days_available, is_partial
 
 
+# Stocks under this price are left out of the RS universe: IBD's universe has few of them, so counting
+# them lifts every other stock's rank. Checked against IBD's RS Rating on 12 days (2026-12-03 to 12-21,
+# ~2,550 stocks a day): all stocks, avg miss 5.4, bias +3.7; $1 and up, avg miss 5.0, bias -0.2.
+RS_UNIVERSE_MIN_PRICE = 1.0
+
+
+def assign_rs_ranks(stocks: List[Dict]) -> None:
+    """Set each stock's 'rs_rank' (1-99): its percentile by rs_score among stocks priced at least
+    RS_UNIVERSE_MIN_PRICE. Stocks below that price still get a rank: where their score would fall
+    among that universe. Expects `stocks` sorted by rs_score, highest first."""
+    universe = sorted((s['rs_score'] for s in stocks if (s.get('current_price') or 0) >= RS_UNIVERSE_MIN_PRICE),
+                      reverse=True)
+    n = len(universe)
+    if n == 0:
+        return
+    neg = [-x for x in universe]  # ascending, for bisect
+    for stock in stocks:
+        i = bisect.bisect_left(neg, -stock['rs_score'])  # stocks in the universe that score higher
+        stock['rs_rank'] = max(1, min(int(((n - i) / n) * 99) + 1, 99))
+
+
 def calculate_ibd_rs_score_flexible(stock_returns: Dict, days_available: int) -> float:
     if not stock_returns:
         return 0
@@ -854,10 +876,7 @@ def main():
 
     # Percentile rankings (1-99)
     all_stock_data.sort(key=lambda x: x['rs_score'], reverse=True)
-    total_stocks = len(all_stock_data)
-
-    for i, stock in enumerate(all_stock_data):
-        stock['rs_rank'] = min(int(((total_stocks - i) / total_stocks) * 99) + 1, 99)
+    assign_rs_ranks(all_stock_data)
 
     # Second pass: fetch earnings only for RS >= 50 stocks (saves ~2,500 API calls)
     earnings_eligible = [s for s in all_stock_data if s['rs_rank'] >= 50]
@@ -1166,9 +1185,7 @@ def daily_update():
 
     # Percentile rankings (1-99)
     all_stock_data.sort(key=lambda x: x['rs_score'], reverse=True)
-    total_stocks = len(all_stock_data)
-    for i, stock in enumerate(all_stock_data):
-        stock['rs_rank'] = min(int(((total_stocks - i) / total_stocks) * 99) + 1, 99)
+    assign_rs_ranks(all_stock_data)
 
     # Format and save (same format as full rebuild)
     output_data = []

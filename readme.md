@@ -39,7 +39,7 @@ IBD-style weighted average of trailing returns, weighted toward the recent quart
 RS = 0.4 × 3m_return + 0.2 × 6m_return + 0.2 × 9m_return + 0.2 × 12m_return
 ```
 
-For stocks with fewer than 252 trading days of history, the formula reweights to use whatever windows are available (see `calculate_ibd_rs_score_flexible` in `process_stocks.py`). Each stock is then assigned a 1–99 percentile rank across the full universe (including phantoms when enabled).
+For stocks with fewer than 252 trading days of history, the formula reweights to use whatever windows are available (see `calculate_ibd_rs_score_flexible` in `process_stocks.py`). Each stock is then assigned a 1–99 percentile rank among the stocks priced at $1 or more (`RS_UNIVERSE_MIN_PRICE`; stocks under $1 get the rank their score would have in that universe). This matches IBD's RS Rating far better than the old phantom-stock adjustment (`adjust_phantom.py`, no longer run): over 12 days in December 2026, average miss 5.0 points and no bias, vs 13.9 points and +13.8.
 
 ## Setup
 

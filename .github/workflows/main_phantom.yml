@@ -58,21 +58,6 @@ jobs:
       run: |
         python process_stocks.py --mode ${{ steps.mode.outputs.mode }}
 
-    - name: Adjust RS rankings with phantom stocks (optional)
-      run: |
-        echo "Checking if phantom adjustment is needed..."
-        STOCK_COUNT=$(python -c "import json; d=json.load(open('rankings.json')); print(d['total_stocks'])")
-        echo "Total stocks from FMP: $STOCK_COUNT"
-
-        if [ "$STOCK_COUNT" -lt 7000 ]; then
-          echo "Stock count below 7,000 — applying phantom adjustment..."
-          python adjust_phantom.py
-          cp rankings_adjusted.json rankings.json
-          echo "Phantom adjustment applied."
-        else
-          echo "Stock count >= 7,000 — skipping phantom adjustment."
-        fi
-
     - name: Configure Git
       run: |
         git config --local user.email "github-actions[bot]@users.noreply.github.com"
