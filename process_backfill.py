@@ -15,6 +15,7 @@ Usage:
   python process_backfill.py --from-date 2005-01-01   # Override start date
   python process_backfill.py --force                  # Re-fetch all (ignore skip logic)
   python process_backfill.py --limit 500              # Process first N symbols (test run)
+  python process_backfill.py --splits                 # Re-fetch only files saved before their stock split (nightly)
 
 Output: history/{SYMBOL}.json per stock
 """
@@ -35,6 +36,8 @@ RATE_DELAY      = 0.15          # seconds between FMP calls (Premium: ~300 req/m
 HISTORY_DIR     = Path('history')
 DEFAULT_FROM    = '2010-01-01'  # ~15 years of history
 SKIP_NEWER_DAYS = 30            # Skip stocks whose file was updated within this many days
+SPLIT_LOOKBACK_DAYS = 400       # --splits: read FMP's split calendar this far back (at most)
+SPLIT_CALENDAR_DAYS = 90        # ...in pieces this long
 
 
 # ── FMP fetch ─────────────────────────────────────────────────────────────────
@@ -91,6 +94,46 @@ def should_skip(symbol: str, force: bool) -> bool:
     return False
 
 
+# ── Splits ────────────────────────────────────────────────────────────────────
+def split_symbols(lookback_days: int) -> list:
+    """Symbols whose history file was saved before their latest split. FMP rescales a stock's
+    whole history after a split, but a saved file keeps the old scale, so the chart (file +
+    recent FMP bars) shows the split as a gap (SNDK's 8-for-1 of 2026-11-20). FMP's split
+    calendar is read from the oldest such file's save date (at most `lookback_days` back)."""
+    saved = {}
+    for path in HISTORY_DIR.glob('*.json'):
+        try:
+            with open(path) as f:
+                saved[path.stem] = (json.load(f).get('updated') or '')[:10]
+        except Exception:
+            continue
+    if not saved:
+        return []
+    today = datetime.now().date()
+    lo = max(datetime.fromisoformat(min(d for d in saved.values() if d) or today.isoformat()).date(),
+             today - timedelta(days=lookback_days))
+    hit = {}
+    while lo <= today:
+        hi = min(lo + timedelta(days=SPLIT_CALENDAR_DAYS - 1), today)
+        try:
+            resp = requests.get(f"{BASE_URL}/stable/splits-calendar",
+                                params={'from': lo.isoformat(), 'to': hi.isoformat(), 'apikey': API_KEY}, timeout=30)
+            resp.raise_for_status()
+            rows = resp.json() or []
+        except Exception as e:
+            print(f"  ERROR split calendar {lo} → {hi}: {type(e).__name__}")
+            rows = []
+        for x in rows:
+            sym, day = x.get('symbol'), (x.get('date') or '')[:10]
+            if sym in saved and saved[sym] and saved[sym] < day:   # saved before the split (same day: unsure, refetch)
+                hit[sym] = day
+        lo = hi + timedelta(days=1)
+        time.sleep(RATE_DELAY)
+    for sym, day in sorted(hit.items()):
+        print(f"  {sym}: split {day}, file saved {saved[sym]}")
+    return sorted(hit)
+
+
 # ── Write ─────────────────────────────────────────────────────────────────────
 def save(symbol: str, bars: list):
     HISTORY_DIR.mkdir(exist_ok=True)
@@ -126,6 +169,8 @@ def main():
     parser.add_argument('--from-date', default=DEFAULT_FROM, help=f'History start date (default: {DEFAULT_FROM})')
     parser.add_argument('--force',     action='store_true', help='Re-fetch even if file is recent')
     parser.add_argument('--limit',     type=int, help='Cap number of symbols processed (useful for test runs)')
+    parser.add_argument('--splits',    action='store_true',
+                        help='Only re-fetch files saved before their stock split (FMP split calendar); implies --force')
     args = parser.parse_args()
 
     if not API_KEY:
@@ -133,7 +178,15 @@ def main():
         sys.exit(1)
 
     to_date = datetime.now().strftime('%Y-%m-%d')
-    symbols = args.symbols if args.symbols else load_symbols()
+    if args.splits:
+        print("Looking for history files saved before a split...")
+        symbols = split_symbols(SPLIT_LOOKBACK_DAYS)
+        args.force = True
+        if not symbols:
+            print("None: every history file is on FMP's current scale.")
+            return
+    else:
+        symbols = args.symbols if args.symbols else load_symbols()
     if args.limit:
         symbols = symbols[:args.limit]
 

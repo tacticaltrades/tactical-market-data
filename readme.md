@@ -10,7 +10,7 @@ Automated stock data pipeline powering the tactical-trades web app. Pulls prices
 |                          | Fri 4:20 PM ET (21:20 UTC)               | Weekly full rebuild: fresh profiles, earnings, market cap, full 5-year price history. ~2 hours. |
 | `ipo.yml`                | Fri 4:00 PM ET (21:00 UTC)               | Refresh IPO calendar (`ipo_dates.json`) 20 min before the Friday full rebuild reads it. |
 | `fundamentals.yml`       | Fri 10:00 PM ET (Sat 02:00 UTC)          | Per-stock CAN SLIM / SEPA scoring. Smart-skip: only re-scores stocks with data older than 7 days. |
-| `backfill_history.yml`   | Manual only                              | Per-symbol 15-year OHLCV archive to `history/{SYMBOL}.json`, served by the `fmp-history` edge function. |
+| `backfill_history.yml`   | Manual only                              | Per-symbol 15-year OHLCV archive to `history/{SYMBOL}.json`, served by the `fmp-history` edge function. The daily pipeline re-fetches the file of any stock that split after it was saved (`process_backfill.py --splits`), so splits don't show as gaps. |
 
 All workflows also accept `workflow_dispatch` for manual runs from the Actions tab.
 

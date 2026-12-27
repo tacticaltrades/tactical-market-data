@@ -58,6 +58,14 @@ jobs:
       run: |
         python process_stocks.py --mode ${{ steps.mode.outputs.mode }}
 
+    - name: Refresh price history of stocks that split
+      # A split rescales FMP's whole history, but history/{SYMBOL}.json keeps the old scale,
+      # so the chart showed the split as a gap (SNDK, 2026-11-20). Re-fetch those files.
+      env:
+        FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
+      run: |
+        python process_backfill.py --splits
+
     - name: Configure Git
       run: |
         git config --local user.email "github-actions[bot]@users.noreply.github.com"
@@ -66,6 +74,7 @@ jobs:
     - name: Commit and push changes
       run: |
         git add rankings.json recent_ipos.json
+        git add history
         [ -f rankings_adjusted.json ] && git add rankings_adjusted.json
         [ -f ipo_dates.json ] && git add ipo_dates.json
         [ -f industry_rank_history.json ] && git add industry_rank_history.json
